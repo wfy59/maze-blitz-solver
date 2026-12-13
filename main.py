@@ -1,113 +1,123 @@
 import os
 import sys
 
-# Fastest-path solver for 64-Maze Blitz.
-# Reads a batch of mazes and writes the shortest S->E step count per maze.
-# Grading mode: reads /input/<id>.in, writes /output/<id>.out.
-# Sample mode (stdin/stdout): used by the listing's free-sample check.
 
-_TAB = bytes.maketrans(b"#", b"\x00")
+def solve(data):
+    """data: bytes of the whole batch. Returns bytes of answers, one per line."""
+    pos = 0
+    n = len(data)
 
+    def read_int():
+        nonlocal pos
+        while pos < n and data[pos] <= 32:
+            pos += 1
+        v = 0
+        while pos < n and 48 <= data[pos] <= 57:
+            v = v * 10 + data[pos] - 48
+            pos += 1
+        return v
 
-def solve_all(data):
-    toks = data.split()
-    if not toks:
-        return []
-    t = int(toks[0])
-    pos = 1
+    t = read_int()
     out = []
     for _ in range(t):
-        r = int(toks[pos])
-        c = int(toks[pos + 1])
-        pos += 2
-        rows = toks[pos:pos + r]
-        pos += r
-        out.append(str(solve_maze(rows, r, c)))
-    return out
+        r = read_int()
+        c = read_int()
+        while pos < n and data[pos] != 10:
+            pos += 1
+        pos += 1
+        stride = c + 2
+        # Padded grid: wall border on every side, so neighbour checks
+        # need no bounds tests. Cells are mutated to '#' when visited.
+        grid = bytearray(b"#" * stride)
+        start = -1
+        goal = -1
+        for _ in range(r):
+            row = data[pos:pos + c]
+            pos += c + 1  # skip the newline
+            base = len(grid) + 1
+            s = row.find(83)  # 'S'
+            if s >= 0:
+                start = base + s
+            e = row.find(69)  # 'E'
+            if e >= 0:
+                goal = base + e
+            grid += b"#"
+            grid += row
+            grid += b"#"
+        grid += b"#" * stride
 
+        if start < 0 or goal < 0:
+            out.append("-1")
+            continue
 
-def solve_maze(rows, r, c):
-    w = c + 2
-    # Padded grid, walls '#', then translate '#' -> 0 so a single
-    # bytearray lookup tells open-and-unvisited.
-    pad = b"#" * w
-    grid = bytearray(pad)
-    sr = sc = er = ec = -1
-    for i, row in enumerate(rows):
-        j = row.find(b"S")
-        if j >= 0:
-            sr, sc = i, j
-        j = row.find(b"E")
-        if j >= 0:
-            er, ec = i, j
-        grid += b"#"
-        grid += row
-        grid += b"#"
-    grid += pad
-    avail = bytearray(grid.translate(_TAB))
-    s = (sr + 1) * w + sc + 1
-    e = (er + 1) * w + ec + 1
-    avail[s] = 0
-    frontier = [s]
-    level = 0
-    av = avail
-    while frontier:
-        nxt = []
-        ap = nxt.append
-        for cell in frontier:
-            n = cell - 1
-            if av[n]:
-                av[n] = 0
-                ap(n)
-            n = cell + 1
-            if av[n]:
-                av[n] = 0
-                ap(n)
-            n = cell - w
-            if av[n]:
-                av[n] = 0
-                ap(n)
-            n = cell + w
-            if av[n]:
-                av[n] = 0
-                ap(n)
-        level += 1
-        if not av[e]:
-            return level
-        frontier = nxt
-    return -1
+        # Level-by-level BFS with unrolled neighbours; the answer is
+        # the level at which the goal cell is first reached.
+        g = grid
+        g[start] = 35  # '#'
+        frontier = [start]
+        dist = 0
+        found = -1
+        while frontier and found < 0:
+            dist += 1
+            nxt = []
+            append = nxt.append
+            for cell in frontier:
+                nb = cell - 1
+                if g[nb] != 35:
+                    if nb == goal:
+                        found = dist
+                        break
+                    g[nb] = 35
+                    append(nb)
+                nb = cell + 1
+                if g[nb] != 35:
+                    if nb == goal:
+                        found = dist
+                        break
+                    g[nb] = 35
+                    append(nb)
+                nb = cell - stride
+                if g[nb] != 35:
+                    if nb == goal:
+                        found = dist
+                        break
+                    g[nb] = 35
+                    append(nb)
+                nb = cell + stride
+                if g[nb] != 35:
+                    if nb == goal:
+                        found = dist
+                        break
+                    g[nb] = 35
+                    append(nb)
+            frontier = nxt
+        out.append(str(found))
+    return ("\n".join(out) + "\n").encode()
 
 
 def main():
-    # The grader mounts the case at /input and collects /output; on the
-    # process driver those mounts are host directories named by env vars.
     in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    name = None
     try:
         names = os.listdir(in_dir)
     except OSError:
         names = []
-    in_file = None
-    for name in names:
-        if name.endswith(".in"):
-            in_file = name
+    for cand in names:
+        if cand.endswith(".in"):
+            name = cand
             break
-    if in_file is not None:
-        with open(os.path.join(in_dir, in_file), "rb") as f:
+    if name is not None:
+        with open(os.path.join(in_dir, name), "rb") as f:
             data = f.read()
-        answers = solve_all(data)
-        stem = in_file[:-3]
+        ans = solve(data)
         os.makedirs(out_dir, exist_ok=True)
-        with open(os.path.join(out_dir, stem + ".out"), "wb") as f:
-            f.write("\n".join(answers).encode())
-            if answers:
-                f.write(b"\n")
+        with open(os.path.join(out_dir, name[:-3] + ".out"), "wb") as f:
+            f.write(ans)
     else:
         data = sys.stdin.buffer.read()
-        answers = solve_all(data)
-        sys.stdout.write("\n".join(answers))
-        if answers:
-            sys.stdout.write("\n")
+        if data.strip():
+            sys.stdout.buffer.write(solve(data))
 
 
 if __name__ == "__main__":
